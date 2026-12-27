@@ -293,61 +293,6 @@ namespace RUSAPermAccountDownloader
                     }
                 }
             }
-            private void DownloadArchivedRoutes()
-            {
-                ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("Logging in to <f:b>{0}<f:x>\n", ShaunIvoryUtilities.ConsoleUtilities.TerminalURL("https://ridewithgps.com", "rwgps.com"));
-                using (ChromeDriver driver = LogIn())
-                {
-                    using (var wc = new CustomWebclient())
-                    {
-                        // Navigate to the club page                        
-                        OpenUrl(driver, ClubUrl, 1000);
-
-                        // Sign into the club
-                        Click(driver.FindElement(By.XPath("//button[contains(text(), 'Sign into Club')]")), 4000);
-
-                        /*// Sign into the club
-                        Click(driver.FindElement(By.XPath("//div[@id='profile-button']/a")), 2000);
-
-                        //IWebElement e = driver.FindElement(By.XPath("//div[text()='RUSA Perm Routes Work Acct']/../.."));
-                        System.Console.WriteLine("Element type: {0}", driver.FindElement(By.XPath("//div[text()='RUSA Perm Routes Work Acct']/../../..")).TagName);
-                        System.Console.WriteLine("Element type: {0}", driver.FindElement(By.XPath("//div[text()='RUSA Perm Routes Work Acct']/../..")).TagName);
-                        System.Console.WriteLine("Element type: {0}", driver.FindElement(By.XPath("//div[text()='RUSA Perm Routes Work Acct']/..")).TagName);
-
-                        IWebElement e = driver.FindElement(By.XPath("//div[text()='RUSA Perm Routes Work Acct']"));
-                        Actions action = new Actions(driver);
-                        action.MoveToElement(e).Perform();
-                        System.Threading.Thread.Sleep(5000);
-                        Click(e, 5000);
-                        System.Threading.Thread.Sleep(10000);
-                        */
-
-                        // Navigate to backups
-                        OpenUrl(driver, ClubUrl + "backups", 3000);
-
-                        if (!Directory.Exists(DownloadDirectory))
-                        {
-                            Directory.CreateDirectory(DownloadDirectory);
-                        }
-
-                        foreach (var element in driver.FindElements(By.XPath("//div[@id='club_backups']/div[@class='indent']/ul/li/a")))
-                        {
-                            String localFileName = Path.Combine(DownloadDirectory, element.Text);
-                            if (!File.Exists(localFileName))
-                            {
-                                Click(element, 0);
-                                ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("Downloading <f:f>{0}<f:x>\n", localFileName);
-                                WaitForDownloadedFile(localFileName, 180000);
-                            }
-                            else
-                            {
-                                ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("Already exists: <f:f>{0}<f:x>\n", localFileName);
-                            }
-                        }
-                        System.Threading.Thread.Sleep(10000);
-                    }
-                }
-            }
 
             string GetRouteIdFromUrl(String url)
             {
@@ -764,10 +709,6 @@ namespace RUSAPermAccountDownloader
 
                         case "downloaddatafiles":
                             DownloadRwgpsDataFiles();
-                            break;
-
-                        case "downloadarchivedroutes":
-                            DownloadArchivedRoutes();
                             break;
 
                         case "identifyrouteswithelevationchanges":
