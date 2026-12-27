@@ -1,14 +1,18 @@
-﻿using OpenQA.Selenium;
+﻿using Microsoft.VisualBasic.FileIO;
+using OpenQA.Selenium;
 using OpenQA.Selenium.Chrome;
+using OpenQA.Selenium.Interactions;
+using OpenQA.Selenium.Support.UI;
+using Syroot.Windows.IO;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Net;
-using Syroot.Windows.IO;
 using System.Linq;
-using OpenQA.Selenium.Interactions;
-using System.Xml.Linq;
+using System.Net;
 using System.Security.Policy;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace RUSAPermAccountDownloader
 {
@@ -219,6 +223,7 @@ namespace RUSAPermAccountDownloader
 
             private void WaitForDownloadedFile(String path, int maxWaitMs)
             {
+                System.Console.WriteLine("Waiting for {0}", path);
                 for (int i = 0; i < maxWaitMs; i += 500)
                 {
                     if (File.Exists(path))
@@ -252,34 +257,39 @@ namespace RUSAPermAccountDownloader
                         // Navigate to the routes page
                         OpenUrl(driver, ClubUrl + "routes?", 1000);
 
-                        foreach (var element in driver.FindElements(By.XPath("//div[@id='club-routes']/ul/li/a")))
+                        foreach (var element in driver.FindElements(By.XPath("//a")))
                         {
                             String url = element.GetAttribute("href");
-                            if (url.Contains("routes.csv"))
+                            if (!String.IsNullOrEmpty(url) && url.Contains("routes.csv"))
                             {
-                                ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("Downloading route information\n");
+                                ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("Downloading route information from {0}\n", url);
                                 Click(element, 0);
                                 break;
                             }
                         }
-                        WaitForDownloadedFile(RoutesFile, 180000);
+                        WaitForDownloadedFile(RoutesFile, 20000);
 
+                        bool membersFound = false;
 
                         // Navigate to members page
                         OpenUrl(driver, ClubUrl + "members?", 1000);
 
                         // Click on the members.csv link to download the file
-                        foreach (var element in driver.FindElements(By.XPath("//div[@id='club-members']/ul/li/a")))
+                        foreach (var element in driver.FindElements(By.XPath("//a[@title='Export CSV']")))
                         {
                             String url = element.GetAttribute("href");
                             if (url.Contains("members.csv"))
                             {
                                 ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("Downloading member information\n");
                                 Click(element, 0);
+                                membersFound = true;
                                 break;
                             }
                         }
-                        WaitForDownloadedFile(MembersFile, 180000);
+                        if (membersFound)
+                        {
+                            WaitForDownloadedFile(MembersFile, 20000);
+                        }
                     }
                 }
             }
@@ -355,6 +365,33 @@ namespace RUSAPermAccountDownloader
                 }
                 return null;
             }
+            private void DeleteRoute(ChromeDriver driver, String url)
+            {
+                OpenUrl(driver, url, 5000);
+                IReadOnlyCollection<IWebElement> pageNotFoundElement = driver.FindElements(By.XPath("//h1[text() = 'Error (404 not found)']"));
+                if (pageNotFoundElement != null && pageNotFoundElement.Count > 0)
+                {
+                    ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("Route already deleted\n", url);
+                    return;
+                }
+
+                IReadOnlyCollection<IWebElement> popupButton = driver.FindElements(By.XPath("//div[text() = 'OK']"));
+                if (popupButton != null && popupButton.Count > 0)
+                {
+                    Click(popupButton.ElementAt(0), 2000);
+
+                    Click(driver.FindElement(By.XPath("//button[text() = 'More']")), 2000);
+                    Click(driver.FindElement(By.XPath("//li/a[text() = 'Delete']")), 2000);
+                    foreach (IWebElement element in driver.FindElements(By.XPath("//a")))
+                    {
+                        if (element.Text.Trim() == "Permanently Delete Route")
+                        {
+                            Click(element, 2000);
+                            break;
+                        }
+                    }
+                }
+            }
 
             private void DeleteRoutes(String[] routeListFiles)
             {
@@ -398,7 +435,7 @@ namespace RUSAPermAccountDownloader
                                                 Click(popupButton.ElementAt(0), 2000);
                                             }
 
-                                            Click(driver.FindElement(By.XPath("//div[text() = 'More']")), 2000);
+                                            Click(driver.FindElement(By.XPath("//label[text() = 'More']")), 2000);
                                             Click(driver.FindElement(By.XPath("//li/a[text() = 'Delete']")), 2000);
                                             foreach (IWebElement element in driver.FindElements(By.XPath("//a")))
                                             {
@@ -426,6 +463,261 @@ namespace RUSAPermAccountDownloader
                                     ShaunIvoryUtilities.ConsoleUtilities.PrintToConsole("<f:c>Warning<f:x>: Skipping preserved route <f:b>{0}<f:x>\n", ShaunIvoryUtilities.ConsoleUtilities.TerminalURL(url, url));
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            int GetElevationFromRoute(ChromeDriver driver)
+            {
+                int result = 0;
+                var elevationElement = driver.FindElement(By.XPath("//*[local-name() = 'svg']/*[local-name() = 'path'][@d='M272 112V96h-32v144H96v32h144v144h32V272h144v-32H272z']/../../span"));
+                if (elevationElement != null)
+                {
+                    string elevationText = elevationElement.Text;
+
+                    if (!elevationText.EndsWith("m"))
+                    {
+                        throw new Exception(String.Format("{0} doesn't appear to be a valid elevation", elevationText));
+                    }
+                    result = int.Parse(elevationText.Replace("m", "").Replace(",", "").Trim());
+                }
+                return result;
+            }
+            private IWebElement GetFirstMatchingElement(ISearchContext driver, By by)
+            {
+                IWebElement result = null;
+                IReadOnlyCollection<IWebElement> elements = driver.FindElements(by);
+                if (elements.Count >= 1)
+                {
+                    result = elements.ElementAt(0);
+                }
+                return result;
+            }
+
+
+            int CheckRouteForElevationChange(ChromeDriver driver, int index, String url, String title, int elevationBeforeCopy)
+            {
+                Actions actions = new Actions(driver);
+
+                // Open the route URL
+                OpenUrl(driver, url, 5000);
+                System.Console.WriteLine("{0}. Processing \"{1}\": {2}", index, title, url);
+
+                int elevationAfterCopy = 0;
+
+                //var moreMenuElement = driver.FindElement(By.XPath("//button[text() = 'More']"));
+                var moreMenuElement = GetFirstMatchingElement(driver, By.XPath("//button[text() = 'More']"));
+                if (moreMenuElement != null)
+                {
+                    Click(moreMenuElement, 1000);
+
+                    var copyElement = driver.FindElement(By.XPath("//a[text() = 'Copy to My Routes']"));
+                    Click(copyElement, 1000);
+
+                    var routeNameElement = driver.FindElement(By.XPath("//input[@id='route-name']"));
+                    actions.MoveToElement(routeNameElement).Click().Build().Perform();
+                    routeNameElement.Clear();
+                    routeNameElement.SendKeys(title + " (elevation test)");
+
+                    var accountElement = driver.FindElement(By.XPath("//select[@id='user-id']"));
+                    actions.MoveToElement(accountElement).Click().Build().Perform();
+                    SelectElement select = new SelectElement(accountElement);
+                    select.SelectByText("RUSA Perm Routes Work Acct");
+                    //select.SelectByText("Personal");
+
+                    var copyButton = driver.FindElement(By.XPath("//a[text() = 'Copy']"));
+                    //var copyButton = driver.FindElement(By.XPath("//a[text() = 'Copy to My Routes']"));
+                    Click(copyButton, 5000);
+
+                    //var viewMyCopyButton = driver.FindElement(By.XPath("//a[text() = 'View My Copy']"));
+                    var viewMyCopyButton = driver.FindElement(By.XPath("//a[text() = 'View Route']"));
+                    Click(viewMyCopyButton, 5000);
+
+                    elevationAfterCopy = GetElevationFromRoute(driver);
+                }
+                return elevationAfterCopy;
+            }
+
+            class Route
+            {
+                public String Url { get; set; }
+                public String Title { get; set; }
+                public int ElevationBefore { get; set; }
+                public int ElevationAfter { get; set; }
+            }
+
+            public static int ExtractRouteIdFromRouteTitle(string input)
+            {
+                var match = Regex.Match(input, @"#0*(\d+)");
+                if (match.Success)
+                {
+                    return int.Parse(match.Groups[1].Value);
+                }
+                else
+                {
+                    return 0;
+                }
+            }
+
+            void GetElevationForRoutes(String elevationNeededListPath)
+            {
+                using (ChromeDriver driver = LogIn())
+                {
+                    using (var wc = new CustomWebclient())
+                    {
+                        List<Route> routesList = new List<Route>();
+                        using (var membersStream = new FileStream(elevationNeededListPath, FileMode.Open))
+                        {
+                            using (TextFieldParser textFieldParser = new TextFieldParser(membersStream))
+                            {
+                                textFieldParser.SetDelimiters(new string[] { "," });
+                                textFieldParser.HasFieldsEnclosedInQuotes = true;
+
+                                // Read all the records
+                                while (!textFieldParser.EndOfData)
+                                {
+                                    String[] fields = textFieldParser.ReadFields();
+                                    String url = fields[1];
+                                    int elevationBefore = int.Parse(fields[2]);
+                                    int expectedElevationAfter = int.Parse(fields[3]);
+                                    OpenUrl(driver, url, 5000);
+                                    int actualElevationAfter = GetElevationFromRoute(driver);
+                                    System.Console.WriteLine("Route: {0}, Before: {1}, Expected: {2}, Actual: {3}", url, elevationBefore, expectedElevationAfter, actualElevationAfter);
+                                    if (actualElevationAfter != expectedElevationAfter)
+                                    {
+                                        System.Console.WriteLine("  Unexpected mismatch!");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            void IdentifyRoutesWithElevationChanges(String routesCsvFilePath, String elevationNeededListPath, String historyFilePath)
+            {
+                using (ChromeDriver driver = LogIn())
+                {
+                    using (var wc = new CustomWebclient())
+                    {
+                        List<String> alreadyProcessedFilesList = new List<String>();
+                        if (File.Exists(historyFilePath))
+                        {
+                            foreach (String url in System.IO.File.ReadAllLines(historyFilePath))
+                            {
+                                alreadyProcessedFilesList.Add(url);
+                            }
+                        }
+                        List<Route> routesList = new List<Route>();
+                        using (var membersStream = new FileStream(routesCsvFilePath, FileMode.Open))
+                        {
+                            using (TextFieldParser textFieldParser = new TextFieldParser(membersStream))
+                            {
+                                textFieldParser.SetDelimiters(new string[] { "," });
+                                textFieldParser.HasFieldsEnclosedInQuotes = true;
+
+                                Dictionary<String, int> fieldToIndexMap = new Dictionary<String, int>();
+
+                                // Read the column names and create the column name index map
+                                string[] fieldNames = textFieldParser.ReadFields();
+                                for (int i = 0; i < fieldNames.Length; ++i)
+                                {
+                                    fieldToIndexMap[fieldNames[i]] = i;
+                                }
+
+                                // Read all the records
+                                while (!textFieldParser.EndOfData)
+                                {
+                                    String[] fields = textFieldParser.ReadFields();
+
+                                    String currentUrl = fields[fieldToIndexMap["Route URL"]];
+                                    if (!alreadyProcessedFilesList.Contains(currentUrl))
+                                    {
+                                        Route route = new Route();
+                                        route.Url = currentUrl;
+                                        route.Title = fields[fieldToIndexMap["Route name"]];
+                                        route.ElevationBefore = int.Parse(fields[fieldToIndexMap["Elevation gain"]]);
+                                        routesList.Add(route);
+                                    }
+                                }
+                            }
+                        }
+                        System.Console.WriteLine("There are {0} unprocessed routes", routesList.Count);
+
+                        List<Route> updatesNeededList = new List<Route>();
+                        for (int i = 0; i < 50 && i < routesList.Count; ++i)
+                        {
+                            routesList[i].ElevationAfter = CheckRouteForElevationChange(driver, i + 1, routesList[i].Url, routesList[i].Title, routesList[i].ElevationBefore);
+                            if (routesList[i].ElevationAfter != 0)
+                            {
+                                if (routesList[i].ElevationBefore != routesList[i].ElevationAfter)
+                                {
+                                    System.Console.WriteLine("   Update needed: Before: {0}, After: {1}", routesList[i].ElevationBefore, routesList[i].ElevationAfter);
+                                    updatesNeededList.Add(routesList[i]);
+                                }
+                            }
+                            else
+                            {
+                                System.Console.WriteLine("Route: {0} might not exist. Ignoring.", routesList[i].Url);
+                            }
+                            alreadyProcessedFilesList.Add(routesList[i].Url);
+                        }
+
+                        using (var logFile = new StreamWriter(elevationNeededListPath, true))
+                        {
+                            foreach (var route in updatesNeededList)
+                            {
+                                int routeId = ExtractRouteIdFromRouteTitle(route.Title);
+                                if (routeId != 0)
+                                {
+                                    logFile.WriteLine("{0},{1},{2},{3}", routeId, route.Url, route.ElevationBefore, route.ElevationAfter);
+                                }
+                            }
+                        }
+                        using (var alreadyProcessed = new StreamWriter(historyFilePath))
+                        {
+                            foreach (var url in alreadyProcessedFilesList)
+                            {
+                                alreadyProcessed.WriteLine(url);
+                            }
+                        }
+                    }
+                }
+            }
+
+            public static void LaunchUrl(string url)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = url,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    // Log or handle gracefully
+                    Console.WriteLine($"Could not open browser: {ex.Message}");
+                }
+            }
+
+            void OpenElevationNeededRoutes(String elevationNeededListPath)
+            {
+                using (var elevationNeededStream = new FileStream(elevationNeededListPath, FileMode.Open))
+                {
+                    using (TextFieldParser textFieldParser = new TextFieldParser(elevationNeededStream))
+                    {
+                        textFieldParser.SetDelimiters(new string[] { "," });
+                        textFieldParser.HasFieldsEnclosedInQuotes = true;
+
+                        // Read all the records
+                        while (!textFieldParser.EndOfData)
+                        {
+                            String[] fields = textFieldParser.ReadFields();
+                            String url = fields[1] + "/edit";
+                            LaunchUrl(url);
                         }
                     }
                 }
@@ -476,6 +768,18 @@ namespace RUSAPermAccountDownloader
 
                         case "downloadarchivedroutes":
                             DownloadArchivedRoutes();
+                            break;
+
+                        case "identifyrouteswithelevationchanges":
+                            IdentifyRoutesWithElevationChanges(currentArg.Argument(0), currentArg.Argument(1), currentArg.Argument(2));
+                            break;
+
+                        case "getelevationforroutes":
+                            GetElevationForRoutes(currentArg.Argument(0));
+                            break;
+
+                        case "openelevationneededroutes":
+                            OpenElevationNeededRoutes(currentArg.Argument(0));
                             break;
 
                         case "deleteroutes":
